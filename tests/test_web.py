@@ -88,3 +88,24 @@ def test_auth(make_client):
     r = c.post("/api/command", json={"action": "start"}, headers={"Authorization": "Bearer s3cret"})
     assert r.status_code == 200
     assert c.get("/api/ui").json()["auth_required"] is True
+
+
+def test_history(make_client):
+    c = make_client()
+    c.post("/api/command", json={"action": "start"})
+    deadline = time.monotonic() + 10
+    h = {}
+    while time.monotonic() < deadline:
+        h = c.get("/api/history?minutes=10").json()
+        if h["t"] and any(st == "PRIMING" for _, st in h["states"]):
+            break
+        time.sleep(0.2)
+    assert h["t"], "no readings came back"
+    assert set(h["temps"]) == {"cold_flow", "cold_return", "hot_flow", "hot_return"}
+    assert h["step"] == 2
+    assert c.get("/api/history?minutes=0").status_code == 422
+    assert c.get("/api/history?minutes=2000").status_code == 422
+
+
+def test_grafana_off_by_default(make_client):
+    assert make_client().get("/api/ui").json()["grafana_url"] == ""

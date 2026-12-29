@@ -57,7 +57,8 @@ commit_s = 5               # batch commit interval
 host = "0.0.0.0"
 port = 8080
 control_token = ""         # empty = no auth; else every POST needs "Authorization: Bearer <token>"
-grafana_url = "http://{host}:3000"   # {host} = the host the page was opened from; "" hides the graphs
+grafana_url = ""           # optional extra Grafana panels, e.g. "http://{host}:3000" ({host} = the host the page
+                           # was opened from); "" hides them. The page draws its own graphs either way.
 
 [sim]                      # only used when hardware = "fake"
 ambient_c = 22.0

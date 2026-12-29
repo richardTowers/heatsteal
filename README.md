@@ -248,6 +248,11 @@ There is no flow sensor. Measure each loop by hand:
 
 ## Grafana
 
+Grafana is optional. The web page draws its own history graphs, so you only
+need this for longer looks back, ad-hoc queries, or the dashboard on its
+own. To embed its panels in the page as well, set `[web] grafana_url`, for
+example to `"http://{host}:3000"`.
+
 Everything is provisioned from files in `deploy/grafana/`. Nothing is
 configured through the UI, which keeps it compatible with the read-only root
 filesystem.
@@ -291,7 +296,7 @@ database" errors. If you see that error, the `grafana` user can't write the
 `-shm` file: check `id grafana`, the directory mode, and restart
 grafana-server after changing its groups.
 
-The page works without Grafana. Only the history iframes go blank.
+The page works without Grafana. Only the embedded Grafana panels go blank.
 
 ---
 
@@ -332,7 +337,11 @@ Open `http://<pi>:8080/`. It shows:
 * three relay LEDs
 * Start, Stop and Reset buttons, each enabled only when it's valid
 * fault and warning text, prominently
-* Grafana history below all of that
+* history graphs below all of that: the four temperatures, and watts per
+  loop, over the last 10 min, 30 min, 2 h or 6 h, shaded by state. Hover
+  for values, or open "Show as table". They come from `/api/history`, so
+  they need no Grafana. If `grafana_url` is set, the Grafana panels are
+  under a collapsed "Grafana panels" heading at the bottom
 
 If `control_token` is set, use "Set control token" on the page. It is stored
 in that browser's localStorage. Set a token whenever the rig is on shared
@@ -361,6 +370,7 @@ token with `--token` or `$HEATSTEAL_TOKEN`.
 | GET | `/api/state` | state, time in state, per-probe °C and staleness, relays, `p_cold_w`, `p_hot_w`, `kj_cold`, `kj_hot`, `last_fault`, `warnings`, `valid_commands`, `pump_job` |
 | POST | `/api/command` | `{"action": "start" \| "stop" \| "reset"}` or `{"action": "pump", "loop": "cold", "seconds": 60}`. Returns `{ok, state}`, or 409 `{ok: false, state, reason}`. |
 | GET | `/api/events?limit=50` | recent events, newest first |
+| GET | `/api/history?minutes=30` | temperatures and watts per loop averaged into buckets (`step` seconds, at most 400 per window) on one time axis `t`, plus `states` changes; `minutes` up to 1440 |
 | GET | `/api/ui` | Grafana URL and whether auth is on (used by the page) |
 
 With `control_token` set, every POST needs `Authorization: Bearer <token>`.

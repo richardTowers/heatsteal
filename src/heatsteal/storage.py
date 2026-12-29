@@ -207,3 +207,74 @@ def recent_events(db_path: str, limit: int = 50) -> list[dict]:
     finally:
         conn.close()
     return [{"ts": ts, "kind": kind, "detail": detail} for ts, kind, detail in rows]
+
+
+# Bucket widths the history API picks from, in seconds. Each window is cut
+# into at most HISTORY_MAX_POINTS buckets, so the page gets a few hundred
+# points per series however long the window is.
+HISTORY_STEPS = (1, 2, 5, 10, 15, 30, 60, 120, 300, 600)
+HISTORY_MAX_POINTS = 400
+
+
+def history_step(seconds: float) -> int:
+    for step in HISTORY_STEPS:
+        if seconds / step <= HISTORY_MAX_POINTS:
+            return step
+    return HISTORY_STEPS[-1]
+
+
+def history(db_path: str, seconds: float, now: float | None = None) -> dict:
+    """Bucketed temperatures, power and state changes for the page's graphs.
+
+    Read-only, on a fresh connection. Each series is averaged into ``step``
+    second buckets that share one time axis ``t`` (bucket start, epoch
+    seconds); a bucket with no row for a series holds ``None``. ``states``
+    lists ``[ts, state]`` changes, starting with the one in force at
+    ``since`` if there is one.
+    """
+    until = time.time() if now is None else now
+    since = until - seconds
+    step = history_step(seconds)
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        readings = conn.execute(
+            "SELECT CAST(ts / ? AS INTEGER) * ? AS b, sensor, AVG(celsius) FROM readings"
+            " WHERE ts >= ? AND ts <= ? GROUP BY b, sensor",
+            (step, step, since, until),
+        ).fetchall()
+        power = conn.execute(
+            "SELECT CAST(ts / ? AS INTEGER) * ? AS b, loop, AVG(watts) FROM power"
+            " WHERE ts >= ? AND ts <= ? GROUP BY b, loop",
+            (step, step, since, until),
+        ).fetchall()
+        before = conn.execute("SELECT ts, state FROM relays WHERE ts < ? ORDER BY ts DESC LIMIT 1", (since,)).fetchall()
+        changes = conn.execute(
+            "SELECT ts, state FROM relays WHERE ts >= ? AND ts <= ? ORDER BY ts", (since, until)
+        ).fetchall()
+    finally:
+        conn.close()
+
+    buckets = sorted({b for b, _, _ in readings} | {b for b, _, _ in power})
+    index = {b: i for i, b in enumerate(buckets)}
+
+    def columns(rows: list[tuple]) -> dict[str, list[float | None]]:
+        out: dict[str, list[float | None]] = {}
+        for b, name, v in rows:
+            col = out.setdefault(name, [None] * len(buckets))
+            col[index[b]] = round(v, 3)
+        return out
+
+    states: list[list] = [[max(ts, since), s] for ts, s in before]
+    for ts, s in changes:
+        if states and states[-1][1] == s:
+            continue  # a relay change within one state
+        states.append([ts, s])
+    return {
+        "since": since,
+        "until": until,
+        "step": step,
+        "t": [float(b) for b in buckets],
+        "temps": columns(readings),
+        "power": columns(power),
+        "states": states,
+    }

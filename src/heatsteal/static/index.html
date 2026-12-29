@@ -42,7 +42,33 @@
   button:disabled { opacity: .3; cursor: not-allowed; }
   #start { background: var(--running); } #stop { background: var(--cooldown); } #reset { background: var(--fault); }
   .muted { color: var(--muted); font-size: 14px; }
-  .graphs { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; margin-top: 16px; }
+  .history { margin-top: 20px; }
+  .history-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .history-head h2 { margin: 0 8px 0 0; }
+  .range button { padding: 6px 12px; font-weight: 600; font-size: 14px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); }
+  .range button[aria-pressed="true"] { background: var(--line); color: var(--text); border-color: var(--muted); }
+  .bandkey { display: flex; gap: 12px; flex-wrap: wrap; margin-left: auto; font-size: 13px; color: var(--muted); }
+  .bandkey span::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -2px; background: var(--c); opacity: .5; }
+  .chart { position: relative; margin-bottom: 12px; min-height: 220px; }
+  .chart > svg { display: block; width: 100%; height: 220px; touch-action: pan-y; }
+  .chart > svg text { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .chart > svg text.end { fill: var(--text); font-weight: 600; }
+  .chart .grid line { stroke: var(--line); stroke-width: 1; }
+  .chart .series path { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .chart .cross { stroke: var(--muted); stroke-width: 1; }
+  .legend .unit { color: var(--text); font-weight: 600; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  .legend svg, .tip svg { width: 18px; height: 8px; vertical-align: 1px; margin-right: 5px; }
+  .tip { position: absolute; pointer-events: none; background: #0b0d10ee; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 13px; white-space: nowrap; display: none; z-index: 2; }
+  .tip .h { color: var(--muted); margin-bottom: 4px; }
+  .tip b { font-variant-numeric: tabular-nums; margin-right: 6px; }
+  .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); pointer-events: none; }
+  .tablewrap { max-height: 320px; overflow: auto; }
+  table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; width: 100%; }
+  th, td { padding: 3px 8px; text-align: right; border-bottom: 1px solid var(--line); }
+  th:first-child, td:first-child, th:last-child, td:last-child { text-align: left; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 14px; margin: 6px 0; }
+  .graphs { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; margin-top: 8px; }
   .graphs iframe { width: 100%; height: 260px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
   #msg { min-height: 1.4em; }
   .cold { color: var(--cold); } .hot { color: var(--hot); }
@@ -96,8 +122,29 @@
     </div>
   </section>
 
-  <section class="graphs" id="graphs"></section>
-  <p class="muted">History comes from Grafana. If it is down, the panels above still work.</p>
+  <section class="history card">
+    <div class="history-head">
+      <h2>History</h2>
+      <div class="range" id="range">
+        <button data-min="10">10 min</button>
+        <button data-min="30">30 min</button>
+        <button data-min="120">2 h</button>
+        <button data-min="360">6 h</button>
+      </div>
+      <div class="bandkey">
+        <span style="--c: var(--priming)">Priming</span><span style="--c: var(--running)">Running</span>
+        <span style="--c: var(--cooldown)">Cooldown</span><span style="--c: var(--fault)">Fault</span>
+      </div>
+    </div>
+    <div class="legend" id="legend-temps"></div>
+    <div class="chart" id="chart-temps"></div>
+    <div class="legend" id="legend-power"></div>
+    <div class="chart" id="chart-power"></div>
+    <p class="muted" id="histmsg"></p>
+    <details id="tabledetails"><summary>Show as table</summary><div class="tablewrap" id="table"></div></details>
+  </section>
+
+  <details id="grafana" hidden><summary>Grafana panels</summary><section class="graphs" id="graphs"></section></details>
 </main>
 
 <script>
@@ -210,6 +257,7 @@ async function setup() {
       const base = ui.grafana_url.replaceAll("{host}", location.hostname);
       const panels = [1, 2, 3];
       const graphs = $("graphs");
+      $("grafana").hidden = false;
       for (const id of panels) {
         const f = document.createElement("iframe");
         f.loading = "lazy";
@@ -220,8 +268,260 @@ async function setup() {
   } catch (e) { /* Grafana or config missing: live panel still works */ }
 }
 
+// ---- History graphs ------------------------------------------------------
+// Drawn here as plain SVG from /api/history, so they work without Grafana.
+
+const SVGNS = "http://www.w3.org/2000/svg";
+const STATE_VAR = {PRIMING: "--priming", RUNNING: "--running", COOLDOWN: "--cooldown", FAULT: "--fault"};
+const CHARTS = {
+  temps: {
+    group: "temps", title: "Temperature, °C", el: "chart-temps", legend: "legend-temps", unit: "°C", decimals: 2, zero: false,
+    series: [
+      {key: "cold_flow", label: "Cold flow", color: "#338ced"},
+      {key: "hot_flow", label: "Hot flow", color: "#e76624"},
+      {key: "cold_return", label: "Cold return", color: "#00a888", dash: "6 4"},
+      {key: "hot_return", label: "Hot return", color: "#d28e05", dash: "6 4"},
+    ],
+  },
+  power: {
+    group: "power", title: "Power, W", el: "chart-power", legend: "legend-power", unit: "W", decimals: 1, zero: true,
+    series: [
+      {key: "cold", label: "Stolen (cold)", end: "Stolen", color: "#338ced"},
+      {key: "hot", label: "Delivered (hot)", end: "Delivered", color: "#e76624"},
+    ],
+  },
+};
+const M = {top: 12, right: 104, bottom: 24, left: 46};
+let hist = null;
+let histMinutes = 30;
+let histTimer = null;
+let hoverT = null;
+
+function svg(tag, attrs = {}, parent = null) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.append(e);
+  return e;
+}
+
+function lineKey(color, dash) {
+  const s = svg("svg", {viewBox: "0 0 18 8"});
+  svg("line", {x1: 1, y1: 4, x2: 17, y2: 4, stroke: color, "stroke-width": 2, "stroke-dasharray": dash || "", "stroke-linecap": "round"}, s);
+  return s;
+}
+
+function niceStep(span, count) {
+  const raw = span / Math.max(1, count);
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * mag >= raw) return m * mag;
+  return 10 * mag;
+}
+
+const TIME_STEPS = [60, 120, 300, 600, 900, 1800, 3600, 7200];
+const hhmm = (t) => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
+const hhmmss = (t) => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"});
+
+function stateAt(t) {
+  let s = null;
+  for (const [ts, st] of hist.states) { if (ts <= t) s = st; else break; }
+  return s;
+}
+
+function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+function drawLegend(c) {
+  const el = $(c.legend);
+  if (el.childElementCount) return;
+  const unit = document.createElement("span");
+  unit.className = "unit";
+  unit.textContent = c.title;
+  el.append(unit);
+  for (const s of c.series) {
+    const span = document.createElement("span");
+    span.append(lineKey(s.color, s.dash), document.createTextNode(s.label));
+    el.append(span);
+  }
+}
+
+function drawChart(c) {
+  drawLegend(c);
+  const host = $(c.el);
+  const W = Math.max(300, host.clientWidth), H = 220;
+  const pw = W - M.left - M.right, ph = H - M.top - M.bottom;
+  const root = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${c.unit} over the last ${histMinutes} minutes`});
+  const {since, until, step, t} = hist;
+  const cols = c.series.map((s) => hist[c.group][s.key] || []);
+
+  let lo = Infinity, hi = -Infinity;
+  for (const col of cols) for (const v of col) if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  const has = lo <= hi;
+  if (!has) { lo = c.zero ? 0 : 15; hi = c.zero ? 10 : 35; }
+  if (c.zero) { lo = Math.min(0, lo); hi = Math.max(0, hi); }
+  if (hi - lo < 1) { lo -= 0.5; hi += 0.5; }
+  const yStep = niceStep(hi - lo, 4);
+  lo = Math.floor(lo / yStep) * yStep; hi = Math.ceil(hi / yStep) * yStep;
+  const x = (v) => M.left + ((v - since) / (until - since)) * pw;
+  const y = (v) => M.top + (1 - (v - lo) / (hi - lo)) * ph;
+
+  // State bands behind everything.
+  const bands = svg("g", {}, root);
+  hist.states.forEach(([ts, st], i) => {
+    const end = i + 1 < hist.states.length ? hist.states[i + 1][0] : until;
+    if (!STATE_VAR[st]) return;
+    const x0 = x(Math.max(ts, since)), x1 = x(end);
+    svg("rect", {x: x0, y: M.top, width: Math.max(1, x1 - x0), height: ph, fill: cssVar(STATE_VAR[st]), opacity: 0.14}, bands);
+  });
+
+  const grid = svg("g", {class: "grid"}, root);
+  for (let v = lo; v <= hi + yStep / 2; v += yStep) {
+    svg("line", {x1: M.left, x2: M.left + pw, y1: y(v), y2: y(v)}, grid);
+    svg("text", {x: M.left - 6, y: y(v) + 4, "text-anchor": "end"}, root).textContent = +v.toFixed(2) + "";
+  }
+  const span = until - since;
+  const maxTicks = Math.max(2, Math.floor(pw / 64));
+  const tStep = TIME_STEPS.find((s) => span / s <= maxTicks) || 14400;
+  for (let v = Math.ceil(since / tStep) * tStep; v <= until; v += tStep) {
+    svg("text", {x: x(v), y: H - 6, "text-anchor": "middle"}, root).textContent = hhmm(v);
+  }
+
+  // Lines; break where a bucket is missing or there's a gap in the data.
+  const lines = svg("g", {class: "series"}, root);
+  const ends = [];
+  c.series.forEach((s, si) => {
+    const col = cols[si];
+    let d = "", prevT = null, last = null;
+    for (let i = 0; i < t.length; i++) {
+      const v = col[i];
+      if (v === null || v === undefined) { prevT = null; continue; }
+      d += (prevT === null || t[i] - prevT > step * 2.5 ? "M" : "L") + x(t[i] + step / 2).toFixed(1) + "," + y(v).toFixed(1);
+      prevT = t[i]; last = v;
+    }
+    if (d) svg("path", {d, stroke: s.color, "stroke-dasharray": s.dash || ""}, lines);
+    if (last !== null) ends.push({s, v: last, y: y(last)});
+  });
+
+  // Direct labels at the right edge, nudged apart so they don't overlap.
+  ends.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 14);
+  for (const e of ends) {
+    svg("text", {x: M.left + pw + 6, y: e.y + 4, class: "end"}, root).textContent = e.v.toFixed(c.decimals === 2 ? 1 : 0) + " " + (e.s.end || e.s.label);
+  }
+
+  const cross = svg("line", {class: "cross", y1: M.top, y2: M.top + ph, visibility: "hidden"}, root);
+  const hit = svg("rect", {x: M.left, y: M.top, width: pw, height: ph, fill: "transparent"}, root);
+
+  host.replaceChildren(root);
+  const tip = document.createElement("div");
+  tip.className = "tip";
+  host.append(tip);
+  if (!t.length) {
+    const e = document.createElement("div");
+    e.className = "empty";
+    e.textContent = "No readings in this window yet";
+    host.append(e);
+  }
+
+  c.show = (tv) => {
+    if (tv === null || !t.length) { cross.setAttribute("visibility", "hidden"); tip.style.display = "none"; return; }
+    let i = 0, best = Infinity;
+    for (let k = 0; k < t.length; k++) { const dd = Math.abs(t[k] + step / 2 - tv); if (dd < best) { best = dd; i = k; } }
+    const cx = x(t[i] + step / 2);
+    cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
+    tip.replaceChildren();
+    const h = document.createElement("div");
+    h.className = "h";
+    h.textContent = hhmmss(t[i]) + (stateAt(t[i] + step / 2) ? " · " + stateAt(t[i] + step / 2) : "");
+    tip.append(h);
+    c.series.forEach((s, si) => {
+      const v = cols[si][i];
+      const row = document.createElement("div");
+      const b = document.createElement("b");
+      b.textContent = v === null || v === undefined ? "–" : v.toFixed(c.decimals) + " " + c.unit;
+      row.append(lineKey(s.color, s.dash), b, document.createTextNode(s.label));
+      tip.append(row);
+    });
+    tip.style.display = "block";
+    const scale = host.clientWidth / W;
+    const left = cx * scale;
+    tip.style.top = M.top + "px";
+    tip.style.left = (left > host.clientWidth / 2 ? left - tip.offsetWidth - 12 : left + 12) + "px";
+  };
+  const move = (ev) => {
+    const r = root.getBoundingClientRect();
+    const px = ((ev.clientX - r.left) / r.width) * W;
+    hoverT = since + ((px - M.left) / pw) * (until - since);
+    for (const k in CHARTS) CHARTS[k].show && CHARTS[k].show(hoverT);
+  };
+  hit.addEventListener("pointermove", move);
+  hit.addEventListener("pointerdown", move);
+  hit.addEventListener("pointerleave", () => { hoverT = null; for (const k in CHARTS) CHARTS[k].show && CHARTS[k].show(null); });
+  if (hoverT !== null) c.show(hoverT);
+}
+
+function drawTable() {
+  if (!$("tabledetails").open || !hist) return;
+  const cols = [...CHARTS.temps.series.map((s) => ["temps", s, "°C", 2]), ...CHARTS.power.series.map((s) => ["power", s, "W", 1])];
+  const table = document.createElement("table");
+  const head = table.createTHead().insertRow();
+  for (const label of ["Time", ...cols.map(([, s, u]) => `${s.label} (${u})`), "State"]) {
+    const th = document.createElement("th");
+    th.textContent = label;
+    head.append(th);
+  }
+  const body = table.createTBody();
+  for (let i = hist.t.length - 1; i >= 0; i--) {
+    const r = body.insertRow();
+    r.insertCell().textContent = hhmmss(hist.t[i]);
+    for (const [group, s, , dec] of cols) {
+      const v = (hist[group][s.key] || [])[i];
+      r.insertCell().textContent = v === null || v === undefined ? "–" : v.toFixed(dec);
+    }
+    r.insertCell().textContent = stateAt(hist.t[i] + hist.step / 2) || "";
+  }
+  $("table").replaceChildren(table);
+}
+
+function drawHistory() {
+  if (!hist) return;
+  drawChart(CHARTS.temps);
+  drawChart(CHARTS.power);
+  drawTable();
+  $("histmsg").textContent = `Averaged over ${hist.step} s. Shading shows the state.`;
+}
+
+async function loadHistory() {
+  clearTimeout(histTimer);
+  const minutes = histMinutes;
+  for (const b of $("range").querySelectorAll("button")) b.setAttribute("aria-pressed", String(+b.dataset.min === minutes));
+  let next = 5000;
+  try {
+    const r = await fetch(`/api/history?minutes=${minutes}`, {cache: "no-store"});
+    if (!r.ok) throw new Error(r.status);
+    const h = await r.json();
+    if (minutes !== histMinutes) return;  // the range changed while we waited
+    hist = h;
+    drawHistory();
+    next = Math.max(5000, h.step * 1000);  // no point asking more often than a bucket fills
+  } catch (e) {
+    $("histmsg").textContent = "History unavailable right now.";
+  } finally {
+    if (minutes === histMinutes) histTimer = setTimeout(loadHistory, next);
+  }
+}
+
+$("range").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  histMinutes = +b.dataset.min;
+  loadHistory();
+});
+$("tabledetails").addEventListener("toggle", drawTable);
+let resizeTimer = null;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(drawHistory, 150); });
+
 setup();
 poll();
+loadHistory();
 </script>
 </body>
 </html>

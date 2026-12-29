@@ -124,3 +124,42 @@ def test_archive_skipped_when_dir_missing(tmp_path):
     s.end_session(2.0)
     assert s.archive(sid, 2.0) is None
     s.close()
+
+
+def test_history_buckets_and_states(tmp_path):
+    from heatsteal.storage import history
+
+    db = str(tmp_path / "h.db")
+    t0 = 1_700_000_000.0
+    s = Storage(db)
+    s.add_relays(t0 - 100, RelayOutputs(False, False, False), State.IDLE)
+    s.add_relays(t0 + 5, RelayOutputs(False, True, True), State.PRIMING)
+    s.add_relays(t0 + 30, RelayOutputs(True, True, True), State.RUNNING)
+    for i in range(60):
+        snap = make_snap(float(i), ts=t0 + i)
+        if i != 20:  # one sample with no power
+            snap = snap.__class__(ts=snap.ts, mono=snap.mono, probes=snap.probes, p_cold=10.0 + i, p_hot=12.0)
+        s.add_snapshot(snap, None, None)
+    s.flush()
+    s.close()
+
+    h = history(db, 60, now=t0 + 60)
+    assert h["step"] == 1 and h["since"] == t0
+    assert len(h["t"]) == 60 and h["t"] == sorted(h["t"])
+    assert set(h["temps"]) == {"cold_flow", "cold_return", "hot_flow", "hot_return"}
+    assert all(len(col) == 60 for col in h["temps"].values())
+    assert h["power"]["cold"][20] is None and h["power"]["cold"][21] == 31.0
+    # the state in force at the window start, then each change
+    assert h["states"] == [[t0, "IDLE"], [t0 + 5, "PRIMING"], [t0 + 30, "RUNNING"]]
+
+    # a longer window averages into coarser buckets, capped at 400 points
+    h = history(db, 6 * 3600, now=t0 + 60)
+    assert h["step"] == 60 and len(h["t"]) <= 2
+    assert sum(1 for v in h["power"]["hot"] if v is not None) == len(h["t"])
+
+
+def test_history_step_cap():
+    from heatsteal.storage import HISTORY_MAX_POINTS, history_step
+
+    for minutes in (1, 10, 30, 120, 360, 1440):
+        assert minutes * 60 / history_step(minutes * 60) <= HISTORY_MAX_POINTS
