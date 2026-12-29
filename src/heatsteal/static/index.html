@@ -205,12 +205,15 @@ async function setup() {
     authRequired = ui.auth_required;
     $("authrow").hidden = !authRequired;
     if (ui.grafana_url) {
+      // "{host}" stands for whatever host this page was loaded from, so the
+      // iframes work whether the Pi is reached by name, .local name or IP.
+      const base = ui.grafana_url.replaceAll("{host}", location.hostname);
       const panels = [1, 2, 3];
       const graphs = $("graphs");
       for (const id of panels) {
         const f = document.createElement("iframe");
         f.loading = "lazy";
-        f.src = `${ui.grafana_url}/d-solo/heatsteal/heatsteal?orgId=1&panelId=${id}&from=now-30m&to=now&refresh=10s&theme=dark`;
+        f.src = `${base}/d-solo/heatsteal/heatsteal?orgId=1&panelId=${id}&from=now-30m&to=now&refresh=10s&theme=dark`;
         graphs.append(f);
       }
     }
