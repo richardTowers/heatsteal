@@ -30,7 +30,7 @@ from .config import PROBES, Config
 from .model import Command, CommandResult, Event, ProbeReading, Snapshot
 from .relays import Relays, make_relays
 from .sensors import FakeBus, SensorBus, SysfsBus
-from .storage import Storage, recent_events
+from .storage import Storage, history, recent_events
 
 log = logging.getLogger("heatsteal")
 
@@ -256,6 +256,9 @@ class ControlLoop:
 
     def recent_events(self, limit: int = 50) -> list[dict]:
         return recent_events(self.storage.db_path, limit)
+
+    def history(self, seconds: float) -> dict:
+        return history(self.storage.db_path, seconds)
 
     # -- threading --------------------------------------------------------
 

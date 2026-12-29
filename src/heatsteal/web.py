@@ -1,7 +1,7 @@
 """FastAPI app. Reads the latest status; puts commands on the control queue.
 
 Never touches GPIO. ``loop`` is anything with ``status()``, ``submit(cmd)``
-and ``recent_events(limit)``.
+``recent_events(limit)`` and ``history(seconds)``.
 """
 
 from __future__ import annotations
@@ -60,6 +60,14 @@ def create_app(cfg: Config, loop) -> FastAPI:
         except Exception as e:
             log.warning("reading events failed: %s", e)
             raise HTTPException(status_code=503, detail=f"event log unavailable: {e}") from e
+
+    @app.get("/api/history")
+    def history(minutes: float = Query(default=30, gt=0, le=1440)) -> dict:
+        try:
+            return loop.history(minutes * 60)
+        except Exception as e:
+            log.warning("reading history failed: %s", e)
+            raise HTTPException(status_code=503, detail=f"history unavailable: {e}") from e
 
     @app.post("/api/command", dependencies=[Depends(require_token)])
     def command(body: CommandBody):

@@ -89,7 +89,7 @@ class Web:
     host: str = "0.0.0.0"
     port: int = 8080
     control_token: str = ""
-    grafana_url: str = "http://{host}:3000"
+    grafana_url: str = ""
 
 
 @dataclass(frozen=True)
